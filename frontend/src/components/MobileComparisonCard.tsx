@@ -1,12 +1,22 @@
 import React from 'react';
-import { CanonicalProduct } from '../types';
-import { ExternalLink, Sparkles, Clock } from 'lucide-react';
+import { CanonicalProduct, PlatformId } from '../types';
+import { ExternalLink, Sparkles, Clock, Share2, Tag } from 'lucide-react';
 
 interface MobileComparisonCardProps {
   product: CanonicalProduct;
+  selectedPlatforms?: PlatformId[];
+  onShareProduct?: (product: CanonicalProduct) => void;
 }
 
-export const MobileComparisonCard: React.FC<MobileComparisonCardProps> = ({ product }) => {
+export const MobileComparisonCard: React.FC<MobileComparisonCardProps> = ({
+  product,
+  selectedPlatforms = ['amazon', 'flipkart', 'blinkit', 'zepto', 'bigbasket', 'swiggy'],
+  onShareProduct,
+}) => {
+  const visibleListings = product.listings.filter((l) => selectedPlatforms.includes(l.platform));
+  const maxMrp = Math.max(...product.listings.map((l) => l.mrp || l.price || 0));
+  const savingsVsMrp = maxMrp > product.lowestPrice ? maxMrp - product.lowestPrice : 0;
+
   return (
     <div className="w-full bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col gap-4">
       {/* Product Image & Title Header */}
@@ -23,11 +33,23 @@ export const MobileComparisonCard: React.FC<MobileComparisonCardProps> = ({ prod
           <h3 className="font-semibold text-slate-100 text-sm leading-snug line-clamp-2 mb-1.5">
             {product.title}
           </h3>
-          {product.brand && (
-            <span className="inline-block text-[11px] font-medium text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700">
-              {product.brand}
-            </span>
-          )}
+          <div className="flex items-center justify-between">
+            {product.brand && (
+              <span className="inline-block text-[11px] font-medium text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700">
+                {product.brand}
+              </span>
+            )}
+            {onShareProduct && (
+              <button
+                type="button"
+                onClick={() => onShareProduct(product)}
+                className="text-slate-400 hover:text-emerald-400 p-1.5 rounded-lg bg-slate-800/60 border border-slate-700/60 transition-colors flex items-center gap-1 text-xs"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Share</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -35,9 +57,17 @@ export const MobileComparisonCard: React.FC<MobileComparisonCardProps> = ({ prod
       <div className="bg-emerald-950/40 border border-emerald-800/50 rounded-xl p-3 flex items-center justify-between">
         <div>
           <span className="text-xs text-emerald-400 font-medium block">Lowest price</span>
-          <span className="text-xl font-extrabold text-white tracking-tight">
-            {product.formattedLowestPrice}
-          </span>
+          <div className="flex items-baseline gap-2">
+            <span className="text-xl font-extrabold text-white tracking-tight">
+              {product.formattedLowestPrice}
+            </span>
+            {savingsVsMrp > 0 && (
+              <span className="text-xs text-emerald-400 font-medium flex items-center gap-0.5">
+                <Tag className="w-3 h-3" />
+                Save ₹{savingsVsMrp.toLocaleString('en-IN')}
+              </span>
+            )}
+          </div>
         </div>
         <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 uppercase">
           on {product.lowestPlatform}
@@ -49,7 +79,7 @@ export const MobileComparisonCard: React.FC<MobileComparisonCardProps> = ({ prod
         <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-2">
           Compare across platforms
         </span>
-        {product.listings.map((listing) => {
+        {visibleListings.map((listing) => {
           return (
             <div
               key={listing.platform}
@@ -79,13 +109,20 @@ export const MobileComparisonCard: React.FC<MobileComparisonCardProps> = ({ prod
                 )}
               </div>
 
-              {/* Price & View Button */}
+              {/* Price, MRP & View Button */}
               <div className="flex items-center gap-3">
-                <span className={`font-bold text-sm sm:text-base ${
-                  listing.isLowest ? 'text-emerald-400' : 'text-slate-200'
-                }`}>
-                  {listing.formattedPrice}
-                </span>
+                <div className="flex flex-col items-end">
+                  <span className={`font-bold text-sm sm:text-base ${
+                    listing.isLowest ? 'text-emerald-400' : 'text-slate-200'
+                  }`}>
+                    {listing.formattedPrice}
+                  </span>
+                  {listing.mrp && listing.mrp > (listing.price || 0) && (
+                    <span className="text-[10px] text-slate-400 line-through">
+                      ₹{listing.mrp.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </div>
                 <a
                   href={listing.productUrl}
                   target="_blank"
@@ -108,7 +145,7 @@ export const MobileComparisonCard: React.FC<MobileComparisonCardProps> = ({ prod
       {/* Freshness Timestamp */}
       <div className="flex items-center gap-1.5 text-[11px] text-slate-400 pt-1 border-t border-slate-800/80">
         <Clock className="w-3.5 h-3.5" />
-        <span>Price checked just now</span>
+        <span>Price verified directly from platform catalog</span>
       </div>
     </div>
   );

@@ -4,32 +4,80 @@ import dotenv from 'dotenv';
 import { MCPGateway } from './mcp/MCPGateway.js';
 import { ProductMatcher } from './services/ProductMatcher.js';
 import { PlatformId, PlatformStatus, SearchResponse } from './types/index.js';
+import { rateLimiter } from './middleware/rateLimiter.js';
+import { securityHeaders } from './middleware/security.js';
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 4000;
 
+// 1. Security & CORS
+app.use(securityHeaders);
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+
+// 2. Global Rate Limiter (180 requests per minute per IP)
+app.use(rateLimiter(180, 60 * 1000));
+
+// 3. Request Logging Middleware
+app.use((req: Request, res: Response, next) => {
+  const start = Date.now();
+  res.on('finish', () => {
+    const duration = Date.now() - start;
+    if (req.path !== '/health' && req.path !== '/ready') {
+      console.log(`[${new Date().toISOString()}] ${req.method} ${req.path} ${res.statusCode} - ${duration}ms`);
+    }
+  });
+  next();
+});
 
 const mcpGateway = new MCPGateway();
 
-// Health check
+// Liveness Probe
 app.get('/health', (_req: Request, res: Response) => {
-  res.json({ status: 'HEALTHY', timestamp: new Date().toISOString() });
+  res.status(200).json({
+    status: 'HEALTHY',
+    service: 'SmartBuy Commerce Engine',
+    uptimeSeconds: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString()
+  });
 });
 
-// Platform status
+// Readiness Probe
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    const platformCount = mcpGateway.getAllPlatforms().length;
+    res.status(200).json({
+      status: 'READY',
+      platformsConfigured: platformCount,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err: any) {
+    res.status(503).json({ status: 'NOT_READY', error: err.message });
+  }
+});
+
+// Platform Metadata & Capabilities
 app.get('/api/v1/platforms', async (_req: Request, res: Response) => {
   try {
     const platforms = mcpGateway.getAllPlatforms();
     return res.json({ platforms });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Platform Live Health
+app.get('/api/v1/platforms/health', async (_req: Request, res: Response) => {
+  try {
+    const statuses = await mcpGateway.getPlatformsStatus();
+    return res.json({ statuses });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -47,16 +95,16 @@ app.post('/api/v1/search', async (req: Request, res: Response) => {
   const cleanQuery = query.trim();
 
   try {
-    // 1. Search Orchestration across all MCP Commerce Providers concurrently
+    // 1. Concurrent MCP search orchestration
     const { listings: rawListings, successfulPlatforms, failedPlatforms } = await mcpGateway.searchMultiPlatform(
       cleanQuery,
       platforms
     );
 
-    // 2. Canonical Product Matching, Lowest-Price Extraction & Sorting (Sections 10, 13, 26)
+    // 2. Canonical matching, lowest price calculation & sorting
     const products = ProductMatcher.groupAndCompare(rawListings);
 
-    // 3. Construct Platform Status List (Section 22)
+    // 3. Platform statuses
     const allKnownPlatforms: { id: PlatformId; name: string }[] = [
       { id: 'amazon', name: 'Amazon' },
       { id: 'flipkart', name: 'Flipkart' },
@@ -95,7 +143,15 @@ app.post('/api/v1/search', async (req: Request, res: Response) => {
   }
 });
 
-// Start Server
-app.listen(PORT, () => {
-  console.log(`SmartBuy Comparison API running on http://localhost:${PORT}`);
+// Start Server with Graceful Shutdown
+const server = app.listen(PORT, () => {
+  console.log(`[SmartBuy API] Production server running on http://localhost:${PORT}`);
+});
+
+process.on('SIGTERM', () => {
+  console.log('[SmartBuy API] SIGTERM received, closing HTTP server gracefully...');
+  server.close(() => {
+    console.log('[SmartBuy API] HTTP server closed.');
+    process.exit(0);
+  });
 });
