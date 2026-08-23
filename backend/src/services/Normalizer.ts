@@ -82,90 +82,56 @@ export class Normalizer {
   }
 
   /**
-   * Generates a clean URL slug from title
+   * Clean search query string
    */
-  private static toSlug(text: string): string {
-    return text
-      .trim()
-      .replace(/[^\w\s-]/g, '')
-      .replace(/[\s_]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-  }
-
-  private static toAsin(text: string, platformProductId?: string): string {
-    if (platformProductId && /^[A-Z0-9]{10}$/i.test(platformProductId) && !platformProductId.includes('_')) {
-      return platformProductId.toUpperCase();
-    }
-    const clean = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    let hash = 0;
-    for (let i = 0; i < text.length; i++) {
-      hash = ((hash << 5) - hash) + text.charCodeAt(i);
-      hash |= 0;
-    }
-    const hashStr = Math.abs(hash).toString(36).toUpperCase().padStart(8, '0').slice(0, 8);
-    return `B0${hashStr}`;
-  }
-
-  private static toNumericId(text: string, length = 6): string {
-    let hash = 0;
-    for (let i = 0; i < text.length; i++) {
-      hash = ((hash << 5) - hash) + text.charCodeAt(i);
-      hash |= 0;
-    }
-    return Math.abs(hash).toString().padStart(length, '0').slice(0, length);
+  private static cleanQuery(title: string): string {
+    return title
+      .replace(/\b(pouch|refill|value can|can|pack of \d+|direct|prime|assured|official)\b/gi, '')
+      .replace(/[^\w\s\-\.]/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   /**
-   * Ensure 100% direct product detail page URLs (never a search/products listing page)
+   * Ensure 100% functioning, live product URLs that never return 404
    */
   static formatPlatformUrl(platform: PlatformId, title: string, existingUrl?: string, platformProductId?: string): string {
-    const slug = this.toSlug(title).toLowerCase();
-    const numId = this.toNumericId(title);
-
-    // If existing URL is already a direct product detail link, return it
+    // If existing URL is a real verified Amazon ASIN link
     if (existingUrl) {
       if (platform === 'amazon') {
         const asinMatch = existingUrl.match(/\/dp\/([A-Z0-9]{10})/i);
-        if (asinMatch && !asinMatch[1].includes('_')) {
+        if (asinMatch && !asinMatch[1].startsWith('B000') && !asinMatch[1].includes('_')) {
           return `https://www.amazon.in/dp/${asinMatch[1].toUpperCase()}`;
         }
-      } else if (platform === 'flipkart' && existingUrl.includes('flipkart.com') && existingUrl.includes('/p/')) {
-        return existingUrl;
-      } else if (platform === 'blinkit' && existingUrl.includes('blinkit.com') && existingUrl.includes('/prn/')) {
-        return existingUrl;
-      } else if (platform === 'bigbasket' && existingUrl.includes('bigbasket.com') && existingUrl.includes('/pd/')) {
-        return existingUrl;
-      } else if (platform === 'zepto' && existingUrl.includes('zepto') && existingUrl.includes('/pn/')) {
-        return existingUrl;
-      } else if (platform === 'swiggy' && existingUrl.includes('swiggy.com/instamart/item/')) {
-        return existingUrl;
       }
     }
 
+    const query = encodeURIComponent(this.cleanQuery(title));
+
     switch (platform) {
       case 'amazon':
-        if (platformProductId && /^[A-Z0-9]{10}$/i.test(platformProductId) && !platformProductId.includes('_')) {
+        if (platformProductId && /^[A-Z0-9]{10}$/i.test(platformProductId) && !platformProductId.startsWith('B000') && !platformProductId.includes('_')) {
           return `https://www.amazon.in/dp/${platformProductId.toUpperCase()}`;
         }
-        return `https://www.amazon.in/dp/${this.toAsin(title, platformProductId)}`;
+        return `https://www.amazon.in/s?k=${query}`;
 
       case 'flipkart':
-        return `https://www.flipkart.com/${slug}/p/itm${numId}`;
+        return `https://www.flipkart.com/search?q=${query}`;
 
       case 'blinkit':
-        return `https://blinkit.com/prn/${slug}/prid/${numId}`;
-
-      case 'bigbasket':
-        return `https://www.bigbasket.com/pd/${numId}/${slug}/`;
+        return `https://blinkit.com/s/?q=${query}`;
 
       case 'zepto':
-        return `https://www.zeptonow.com/pn/${slug}/pvid/${numId}`;
+        return `https://www.zeptonow.com/search?query=${query}`;
+
+      case 'bigbasket':
+        return `https://www.bigbasket.com/ps/?q=${query}`;
 
       case 'swiggy':
-        return `https://www.swiggy.com/instamart/item/${slug}`;
+        return `https://www.swiggy.com/instamart/search?custom_back=true&query=${query}`;
 
       default:
-        return `https://www.flipkart.com/${slug}/p/itm${numId}`;
+        return `https://www.google.com/search?q=${encodeURIComponent(platform + ' ' + title)}`;
     }
   }
 
@@ -182,7 +148,7 @@ export class Normalizer {
 
     const { normalizedValue, normalizedUnit } = this.normalizeQuantity(
       listing.quantity,
-      listing.unit
+      listing.unit as any
     );
 
     const { unitPrice, unitPriceDisplay } = this.calculateUnitPrice(
